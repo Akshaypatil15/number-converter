@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lakh, Crore, Million Converter</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font-family: "Helvetica Neue", system-ui, sans-serif;
+    }
+
+    body {
+      max-width: 34rem;
+      margin: 0 auto;
+      padding: 1rem;
+    }
+
+    h1 {
+      font-size: 1.25rem;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem;
+      margin-bottom: 1rem;
+    }
+
+    .row {
+      display: grid;
+      grid-template-columns: 2.5rem 1fr 6rem auto auto;
+      gap: .5rem;
+      align-items: center;
+      margin-bottom: .6rem;
+      opacity: .65;
+    }
+
+    .row.indian,
+    .row:focus-within {
+      opacity: 1;
+    }
+
+    .symbol {
+      text-align: right;
+    }
+
+    input[type="text"] {
+      min-width: 0;
+      font: inherit;
+      text-align: right;
+      color: inherit;
+      background: transparent;
+      border: none;
+      border-bottom: 1px dashed #888;
+    }
+
+    small {
+      display: block;
+      font-size: .7rem;
+    }
+
+    button,
+    select {
+      font: inherit;
+      font-size: .85rem;
+      cursor: pointer;
+    }
+
+    #status {
+      min-height: 1.2em;
+      font-size: .85rem;
+    }
+
+    @media (max-width: 28rem) {
+      .row {
+        grid-template-columns: 2rem 1fr 5rem;
+      }
+
+      .row button {
+        grid-row: 2;
+      }
+
+      .row .copy {
+        grid-column: 2;
+        justify-self: end;
+      }
+
+      .row .paste {
+        grid-column: 3;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <h1>Number unit converter</h1>
+
+  <div class="toolbar">
+    <label>Currency <select id="currency"></select></label>
+    <label><input type="checkbox" id="pretty"> Copy with symbol, commas and unit</label>
+    <label>Theme
+      <select id="theme">
+        <option value="light dark">Auto</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+    <button type="button" id="clear">Clear</button>
+  </div>
+
+  <div id="rows"></div>
+  <p id="status" role="status"></p>
+
+  <script type="module">
+    // ---- Settings: edit these ----
+    const DEFAULT_CURRENCY = "INR";
+
+    // Use locales that write decimals with a dot.
+    const CURRENCIES = {
+      INR: "en-IN",
+      USD: "en-US",
+      GBP: "en-GB",
+      EUR: "en-IE",
+      AED: "en-AE",
+      JPY: "ja-JP",
+    };
+
+    const UNITS = [
+      { name: "", size: 1, zeros: 0 },
+      { name: "thousand", size: 1e3, zeros: 3 },
+      { name: "lakh", size: 1e5, zeros: 5, indian: true },
+      { name: "million", size: 1e6, zeros: 6 },
+      { name: "crore", size: 1e7, zeros: 7, indian: true },
+      { name: "billion", size: 1e9, zeros: 9 },
+      { name: "trillion", size: 1e12, zeros: 12 },
+      { name: "lakh crore", size: 1e12, zeros: 12, indian: true },
+    ];
+    // ------------------------------
+
+    const $ = (selector) => document.querySelector(selector);
+    const rows = $("#rows");
+    const picker = $("#currency");
+    const status = $("#status");
+
+    let base = null; // the amount in single units
+
+    // localStorage can be blocked, so fail quietly
+    const load = () => { try { return localStorage.getItem("currency"); } catch { return null; } };
+    const save = (code) => { try { localStorage.setItem("currency", code); } catch { } };
+
+    const requested = new URLSearchParams(location.search).get("currency")?.toUpperCase();
+    let currency = [requested, load(), DEFAULT_CURRENCY]
+      .find((code) => code && Object.hasOwn(CURRENCIES, code));
+
+    const format = (n, grouping = true) =>
+      new Intl.NumberFormat(CURRENCIES[currency], {
+        maximumSignificantDigits: 15, // hides errors like 110000.00000000001
+        useGrouping: grouping,
+      }).format(n);
+
+    const symbol = () =>
+      new Intl.NumberFormat(CURRENCIES[currency], { style: "currency", currency })
+        .formatToParts(0)
+        .find((part) => part.type === "currency").value;
+
+    // Accepts "₹1,50,000", "$ 2,500.75", "Rs.500" and so on
+    function parse(text) {
+      const cleaned = text.replace(/[,\s\p{Sc}]/gu, "");
+      const match = cleaned.match(/(?<![A-Za-z])-?\.\d+|-?\d+(?:\.\d*)?/);
+      return match ? Number(match[0]) : null;
+    }
+
+    rows.innerHTML = UNITS.map((unit, i) => `
+      <div class="row ${unit.indian ? "indian" : ""}" data-index="${i}">
+        <span class="symbol"></span>
+        <input type="text" inputmode="decimal" autocomplete="off"
+               aria-label="Amount ${unit.name}">
+        <span>${unit.name}${unit.zeros ? `<small>${unit.zeros} zeros</small>` : ""}</span>
+        <button type="button" class="copy">Copy</button>
+        <button type="button" class="paste">Paste</button>
+      </div>`).join("");
+
+    function render(skip) {
+      for (const row of rows.children) {
+        const input = row.querySelector("input");
+        row.querySelector(".symbol").textContent = symbol();
+        if (input === skip) continue; // don't move the cursor while typing
+        input.value = base === null ? "" : format(base / UNITS[row.dataset.index].size);
+      }
+    }
+
+    function update(input, skip) {
+      const value = parse(input.value);
+      const { size } = UNITS[input.closest(".row").dataset.index];
+      base = value === null ? null : value * size;
+      status.textContent = "";
+      render(skip);
+    }
+
+    rows.addEventListener("input", ({ target }) => update(target, target));
+    rows.addEventListener("focusout", ({ target }) => {
+      if (target.matches("input") && base !== null) render();
+    });
+
+    rows.addEventListener("click", async ({ target }) => {
+      const button = target.closest("button");
+      if (!button) return;
+
+      const row = button.closest(".row");
+      const input = row.querySelector("input");
+      const unit = UNITS[row.dataset.index];
+
+      if (button.classList.contains("paste")) {
+        try {
+          const text = await navigator.clipboard.readText();
+          if (parse(text) === null) {
+            status.textContent = "No number found in the clipboard.";
+            return;
+          }
+          input.value = text;
+          update(input);
+        } catch {
+          input.focus();
+          status.textContent = "Paste was blocked. Press Ctrl+V or Cmd+V in the box.";
+        }
+        return;
+      }
+
+      if (base === null) {
+        status.textContent = "Enter a number first.";
+        return;
+      }
+
+      const amount = base / unit.size;
+      const text = $("#pretty").checked
+        ? `${amount < 0 ? "-" : ""}${symbol()}${format(Math.abs(amount))} ${unit.name}`.trim()
+        : format(amount, false);
+
+      try {
+        await navigator.clipboard.writeText(text);
+        status.textContent = `Copied: ${text}`;
+      } catch {
+        input.select();
+        status.textContent = "Copy was blocked. Select the number and copy it.";
+      }
+    });
+
+    picker.append(...Object.keys(CURRENCIES).map((code) => new Option(code)));
+    picker.value = currency;
+    picker.addEventListener("change", () => {
+      currency = picker.value;
+      save(currency);
+      const url = new URL(location.href);
+      url.searchParams.set("currency", currency);
+      history.replaceState(null, "", url);
+      render();
+    });
+
+    $("#clear").addEventListener("click", () => {
+      base = null;
+      status.textContent = "";
+      render();
+      rows.querySelector("input").focus();
+    });
+
+    render();
+    rows.querySelector("input").focus();
+
+    const themePicker = $("#theme");
+
+    function applyTheme(value) {
+      document.documentElement.style.colorScheme = value;
+    }
+
+    try {
+      themePicker.value = localStorage.getItem("theme") || "light dark";
+    } catch {
+      themePicker.value = "light dark";
+    }
+    applyTheme(themePicker.value);
+
+    themePicker.addEventListener("change", () => {
+      applyTheme(themePicker.value);
+      try { localStorage.setItem("theme", themePicker.value); } catch { }
+    });
+  </script>
+</body>
+
+</html>
